@@ -10,7 +10,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/a/aiatresp/aiatresp-${{ version }}.tar.gz
-  sha256: 1fa9b40f497954c0228e8630f74dfa314ca5f073cf0e5f4e2ce54d5bb0be699b
+  sha256: 4690eb8abfc911f7de975c85bfe247af458ea0a8fcb4c69aa30c27b0ee770b9a
 
 build:
   number: 0
