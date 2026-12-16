@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import importlib.metadata
+import inspect
 import os
 from pathlib import Path
 import shutil
@@ -12,7 +13,19 @@ from typing import Any
 import numpy as np
 from tqdm import tqdm
 
+from .catalog import parse_calibration_version
 from .models import AIAResponse, ResponseRequest
+
+
+def resolve_table_calibration_version(correction_table: Any, effective_version: int | str) -> int:
+    """Resolve the integer VER_NUM to pass to aiapy >= 0.12 from the loaded correction table."""
+    base_ver, _ = parse_calibration_version(effective_version)
+    desired = 1 if base_ver == "preflight" else int(base_ver)
+    if "VER_NUM" in getattr(correction_table, "colnames", ()):
+        available = {int(v) for v in correction_table["VER_NUM"]}
+        if available:
+            return desired if desired in available else max(available)
+    return desired
 
 
 def _configure_sunpy_cache() -> None:
@@ -125,6 +138,13 @@ class AIAResponseGenerator:
 
         wavestep = emiss_wave[1] - emiss_wave[0]
         correction_table = self._load_correction_table()
+        eff_version = self.request.effective_calibration_version()
+        supports_cal_version = "calibration_version" in inspect.signature(Channel.wavelength_response).parameters
+        table_cal_version = (
+            resolve_table_calibration_version(correction_table, eff_version)
+            if supports_cal_version
+            else None
+        )
         obstime_obj = (
             Time(_normalize_utc_isot(self.request.observation_time), scale="utc")
             if self.request.observation_time
@@ -146,12 +166,15 @@ class AIAResponseGenerator:
         def process_channel(idx: int, channel_angstrom: int):
             def _run():
                 c = Channel(channel_angstrom * u.angstrom, instrument_file=str(self.instrument_file))
-                response = c.wavelength_response(
-                    obstime=obstime_obj,
-                    include_eve_correction=self.request.include_eve_correction,
-                    include_crosstalk=self.request.include_crosstalk,
-                    correction_table=correction_table,
-                )
+                wr_kwargs: dict[str, Any] = {
+                    "obstime": obstime_obj,
+                    "include_eve_correction": self.request.include_eve_correction,
+                    "include_crosstalk": self.request.include_crosstalk,
+                    "correction_table": correction_table,
+                }
+                if supports_cal_version:
+                    wr_kwargs["calibration_version"] = table_cal_version
+                response = c.wavelength_response(**wr_kwargs)
 
                 native_wavelength = c.wavelength.to_value(u.angstrom)
                 values = np.asarray(response.value, dtype=np.float64)
@@ -164,6 +187,12 @@ class AIAResponseGenerator:
 
             try:
                 return _run()
+            except ValueError as err:
+                msg = str(err).lower()
+                if "hash" in msg or "download" in msg or "cache" in msg:
+                    _reset_astropy_cache()
+                    return _run()
+                raise
             except Exception:
                 _reset_astropy_cache()
                 return _run()

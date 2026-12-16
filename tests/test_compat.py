@@ -173,3 +173,91 @@ def test_dynamic_catalog_resolution():
     emiss_pre, inst_pre = resolve_genx_filenames("preflight")
     assert emiss_pre == "aia_preflight_fullemiss.genx"
     assert inst_pre == "aia_preflight_all_fullinst.genx"
+
+
+def test_resolve_table_calibration_version_and_aiapy_012_forwarding(monkeypatch, tmp_path: Path):
+    from astropy.table import QTable
+    import astropy.units as u
+    import sunpy.io.special.genx
+    import aiapy.response
+    from aiatresp.generator import AIAResponseGenerator, resolve_table_calibration_version
+
+    t_v6 = QTable({"VER_NUM": [6, 6]})
+    t_multi = QTable({"VER_NUM": [1, 6, 9, 10]})
+    assert resolve_table_calibration_version(t_v6, "v6a") == 6
+    assert resolve_table_calibration_version(t_v6, "preflight") == 6
+    assert resolve_table_calibration_version(t_multi, "preflight") == 1
+    assert resolve_table_calibration_version(t_multi, "v6a") == 6
+    assert resolve_table_calibration_version(t_multi, "10b") == 10
+
+    emiss_p = tmp_path / "emiss.genx"
+    inst_p = tmp_path / "inst.genx"
+    tbl_p = tmp_path / "tbl.txt"
+    for p in (emiss_p, inst_p, tbl_p):
+        p.write_text("dummy", encoding="utf-8")
+
+    monkeypatch.setattr(
+        sunpy.io.special.genx,
+        "read_genx",
+        lambda _: {
+            "TOTAL": {
+                "WAVE": np.array([170.0, 171.0]),
+                "LOGTE": np.array([5.5, 6.0]),
+                "EMISSIVITY": np.ones((2, 2)),
+            }
+        },
+    )
+    monkeypatch.setattr(AIAResponseGenerator, "_load_correction_table", lambda self: t_v6)
+
+    seen_calls: list[dict] = []
+
+    class FakeChannel012:
+        def __init__(self, channel, instrument_file=None):
+            self.wavelength = np.array([170.0, 171.0]) * u.angstrom
+
+        def wavelength_response(
+            self,
+            *,
+            obstime=None,
+            include_eve_correction=False,
+            include_crosstalk=True,
+            correction_table=None,
+            calibration_version=10,
+        ):
+            seen_calls.append({"calibration_version": calibration_version})
+            return np.array([1.0, 1.0]) * u.cm**2 * u.DN / u.ph
+
+    monkeypatch.setattr(aiapy.response, "Channel", FakeChannel012)
+    req = ResponseRequest(
+        observation_time="2017-01-01T00:00:00",
+        channels=(171,),
+        logt_start=5.5,
+        logt_stop=6.0,
+        logt_step=0.5,
+        emissivity_file=emiss_p,
+        instrument_file=inst_p,
+        correction_table=tbl_p,
+    )
+    AIAResponseGenerator(req).generate()
+    assert seen_calls == [{"calibration_version": 6}]
+
+    seen_calls.clear()
+
+    class FakeChannel011:
+        def __init__(self, channel, instrument_file=None):
+            self.wavelength = np.array([170.0, 171.0]) * u.angstrom
+
+        def wavelength_response(
+            self,
+            *,
+            obstime=None,
+            include_eve_correction=False,
+            include_crosstalk=True,
+            correction_table=None,
+        ):
+            seen_calls.append({"called": True})
+            return np.array([1.0, 1.0]) * u.cm**2 * u.DN / u.ph
+
+    monkeypatch.setattr(aiapy.response, "Channel", FakeChannel011)
+    AIAResponseGenerator(req).generate()
+    assert seen_calls == [{"called": True}]

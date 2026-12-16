@@ -111,7 +111,7 @@ def fetch_remote_catalog() -> List[Dict[str, str]]:
     for url in urls:
         for attempt in range(2):
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "aiatresp/0.1.2"})
+                req = urllib.request.Request(url, headers={"User-Agent": "aiatresp/0.1.3"})
                 with urllib.request.urlopen(req, timeout=15) as resp:
                     html = resp.read().decode("utf-8", errors="ignore")
 

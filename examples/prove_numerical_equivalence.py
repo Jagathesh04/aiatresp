@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import os
 import shutil
 import subprocess
@@ -42,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiatresp import AIAResponseGenerator, ResponseRequest  # noqa: E402
 from aiatresp.catalog import resolve_genx_filenames, resolve_response_table_filename  # noqa: E402
+from aiatresp.generator import resolve_table_calibration_version  # noqa: E402
 from _benchmark_common import IDL_PATH, VERSION_MATRIX  # noqa: E402
 
 CHANNELS = ("A94", "A131", "A171", "A193", "A211", "A335")
@@ -363,15 +365,22 @@ def _compute_python_variants(
 
     hc_ratio = SSW_HC_EV_A / CODATA_HC_EV_A
     default_platescale = req.pixel_solid_angle_sr
+    cal_ver = resolve_table_calibration_version(tbl, req.effective_calibration_version())
+    wr_has_cal = "calibration_version" in inspect.signature(Channel.wavelength_response).parameters
+    sel_has_cal = "calibration_version" in inspect.signature(_select_epoch_from_correction_table).parameters
+    deg_has_cal = "calibration_version" in inspect.signature(degradation).parameters
 
     for idx, ch_val in enumerate(WAVELENGTHS):
         channel = Channel(ch_val * u.angstrom, instrument_file=str(ssw_resp / inst_name))
-        w_res = channel.wavelength_response(
-            obstime=obst,
-            include_eve_correction=True,
-            include_crosstalk=True,
-            correction_table=tbl,
-        ).to_value(u.cm ** 2 * u.DN / u.ph)
+        wr_kwargs: dict[str, Any] = {
+            "obstime": obst,
+            "include_eve_correction": True,
+            "include_crosstalk": True,
+            "correction_table": tbl,
+        }
+        if wr_has_cal:
+            wr_kwargs["calibration_version"] = cal_ver
+        w_res = channel.wavelength_response(**wr_kwargs).to_value(u.cm ** 2 * u.DN / u.ph)
         w = channel.wavelength.to_value(u.angstrom)
 
         # (a) aiapy evaluation rescaled to hc = 12398.0 (retains float32 components, default platescale, unblended EVE)
@@ -407,8 +416,12 @@ def _compute_python_variants(
             ea_cross = np.zeros_like(w64)
         ea_tot = ea_self + ea_cross
 
-        sel = _select_epoch_from_correction_table(ch_val * u.angstrom, obst, tbl)
-        tscale = float(degradation(ch_val * u.angstrom, obst, correction_table=tbl).value[0])
+        sel_kwargs = {"calibration_version": cal_ver} if sel_has_cal else {}
+        deg_kwargs: dict[str, Any] = {"correction_table": tbl}
+        if deg_has_cal:
+            deg_kwargs["calibration_version"] = cal_ver
+        sel = _select_epoch_from_correction_table(ch_val * u.angstrom, obst, tbl, **sel_kwargs)
+        tscale = float(degradation(ch_val * u.angstrom, obst, **deg_kwargs).value[0])
         escale = float(sel["EFF_AREA"][0].to_value(u.cm ** 2)) / float(
             np.interp(sel["EFF_WVLN"][-1].to_value(u.angstrom), w64, ea_self)
         )
