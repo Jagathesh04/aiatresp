@@ -33,13 +33,14 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.info:
+        from . import __version__
         from .config import get_cache_dir
         cache_dir = get_cache_dir()
         cached_files = list(cache_dir.glob("*")) if cache_dir.exists() else []
         print("=" * 60)
         print("aiatresp Package Diagnostic Info")
         print("=" * 60)
-        print("Package Version:        0.1.0")
+        print(f"Package Version:        {__version__}")
         print(f"Cache Location:         {cache_dir}")
         print(f"Cached Files Count:     {len(cached_files)}")
         for f in cached_files:

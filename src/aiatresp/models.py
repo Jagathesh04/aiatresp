@@ -41,9 +41,10 @@ class ResponseRequest:
     minimum_abundance: float = 1.0e-6
     calibration_version: int | str | None = None
     observation_time: str | None = None
+    response_version: str | None = None
     include_eve_correction: bool = True
     include_crosstalk: bool = True
-    pixel_solid_angle_sr: float = 8.4e-12
+    pixel_solid_angle_sr: float = 8.46158e-12
 
     def effective_calibration_version(self) -> int | str:
         if self.calibration_version is not None:

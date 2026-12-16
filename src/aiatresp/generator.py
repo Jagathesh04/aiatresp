@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import importlib.metadata
 import os
 from pathlib import Path
+import shutil
 from typing import Any
 
 import numpy as np
@@ -28,105 +30,110 @@ def _configure_sunpy_cache() -> None:
 _configure_sunpy_cache()
 
 
+def _normalize_utc_isot(obstime: str) -> str:
+    """Normalize an ISO timestamp string to UTC naive ISO format for astropy Time."""
+    s = str(obstime).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return s.replace("+00:00", "")
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt.isoformat()
+
+
 class AIAResponseGenerator:
-    """Generate AIA temperature responses using aiapy, ChiantiPy, and NumPy."""
+    """Generate AIA temperature responses using aiapy, SunPy GENX readers, and NumPy."""
 
     def __init__(self, request: ResponseRequest):
         request.validate()
         self.request = request
         self._ensure_files()
 
-    def _ensure_files(self):
+    def _ensure_files(self) -> None:
         from .downloader import download_file
         from .config import get_cache_dir
-        from .catalog import resolve_genx_filenames
-        
+        from .catalog import SOHO_RESPONSE_URL, resolve_genx_filenames, resolve_response_table_filename
+
         cache_dir = get_cache_dir()
         eff_version = self.request.effective_calibration_version()
         emiss_name, inst_name = resolve_genx_filenames(eff_version)
 
         if self.request.emissivity_file is None:
             dest = cache_dir / emiss_name
-            url = f"https://hesperia.gsfc.nasa.gov/ssw/sdo/aia/response/{emiss_name}"
-            download_file(url, dest)
+            download_file(f"{SOHO_RESPONSE_URL}{emiss_name}", dest)
             self.emissivity_file = dest
         else:
             self.emissivity_file = self.request.emissivity_file
-            
+
         if self.request.instrument_file is None:
             dest = cache_dir / inst_name
-            url = f"https://hesperia.gsfc.nasa.gov/ssw/sdo/aia/response/{inst_name}"
-            download_file(url, dest)
+            download_file(f"{SOHO_RESPONSE_URL}{inst_name}", dest)
             self.instrument_file = dest
         else:
             self.instrument_file = self.request.instrument_file
 
+        if self.request.correction_table is None:
+            if self.request.calibration_version is None and self.request.response_version is None:
+                table_name = resolve_response_table_filename(
+                    None,
+                    observation_time=self.request.observation_time,
+                )
+            else:
+                table_name = resolve_response_table_filename(
+                    self.request.calibration_version if self.request.calibration_version is not None else eff_version,
+                    observation_time=self.request.observation_time,
+                    response_version=self.request.response_version,
+                )
+            dest = cache_dir / table_name
+            download_file(f"{SOHO_RESPONSE_URL}{table_name}", dest)
+            self.correction_table_file = dest
+            self.response_table_filename = table_name
+        else:
+            self.correction_table_file = self.request.correction_table
+            self.response_table_filename = self.request.correction_table.name
+
     @staticmethod
     def _versions() -> dict[str, str]:
         return {name: importlib.metadata.version(name) for name in ("numpy", "astropy", "aiapy", "scipy")}
+
+    def _load_correction_table(self):
+        try:
+            from aiapy.calibrate.utils import get_correction_table
+        except ImportError:
+            from aiapy.calibrate.util import get_correction_table
+        return get_correction_table(source=str(self.correction_table_file))
 
     def generate(self) -> AIAResponse:
         """Generate the full response grid without any IDL dependency."""
         from sunpy.io.special.genx import read_genx
         import astropy.units as u
         from aiapy.response import Channel
-        from astropy.table import Table
         from astropy.time import Time
-        
-        print(f"Loading large IDL GENX emissivity file (this may take 1-2 minutes)...")
+
+        print("Loading large IDL GENX emissivity file (this may take 1-2 minutes)...")
         emiss_data = read_genx(str(self.emissivity_file))
-        
-        emiss_wave = np.asarray(emiss_data['TOTAL']['WAVE'], dtype=np.float64)
-        emiss_logt = np.asarray(emiss_data['TOTAL']['LOGTE'], dtype=np.float64)
-        emiss_spectrum = np.asarray(emiss_data['TOTAL']['EMISSIVITY'], dtype=np.float64)
-        
-        # Handle shape differences if read_genx returns transposed
+
+        emiss_wave = np.asarray(emiss_data["TOTAL"]["WAVE"], dtype=np.float64)
+        emiss_logt = np.asarray(emiss_data["TOTAL"]["LOGTE"], dtype=np.float64)
+        emiss_spectrum = np.asarray(emiss_data["TOTAL"]["EMISSIVITY"], dtype=np.float64)
+
         if emiss_spectrum.shape == (emiss_wave.size, emiss_logt.size):
             emiss_spectrum = emiss_spectrum.T
-            
+
         wavestep = emiss_wave[1] - emiss_wave[0]
-        
+        correction_table = self._load_correction_table()
+        obstime_obj = (
+            Time(_normalize_utc_isot(self.request.observation_time), scale="utc")
+            if self.request.observation_time
+            else None
+        )
+
         native_output = np.empty((emiss_logt.size, len(self.request.channels)), dtype=np.float64)
-        
-        def _fetch_correction_table():
-            def _try_get():
-                for module_path in (
-                    "aiapy.calibrate.utils",
-                    "aiapy.calibrate.util",
-                    "aiapy.calibrate",
-                    "aiapy.calibrate.degradation",
-                ):
-                    try:
-                        mod = __import__(module_path, fromlist=["get_correction_table"])
-                        func = getattr(mod, "get_correction_table", None)
-                        if func is not None:
-                            try:
-                                return func(source="SSW")
-                            except TypeError:
-                                return func()
-                    except (ImportError, AttributeError, ModuleNotFoundError):
-                        continue
-                return None
 
-            try:
-                tbl = _try_get()
-                if tbl is not None:
-                    return tbl
-            except Exception:
-                try:
-                    from astropy.utils.data import clear_download_cache
-                    clear_download_cache()
-                except Exception:
-                    pass
-                tbl = _try_get()
-                if tbl is not None:
-                    return tbl
-
-            raise RuntimeError("Could not locate or fetch get_correction_table in aiapy.calibrate")
-
-
-
-        def _reset_astropy_cache():
+        def _reset_astropy_cache() -> None:
             try:
                 from astropy.utils.data import clear_download_cache, _get_download_cache_loc
                 clear_download_cache()
@@ -139,18 +146,6 @@ class AIAResponseGenerator:
         def process_channel(idx: int, channel_angstrom: int):
             def _run():
                 c = Channel(channel_angstrom * u.angstrom, instrument_file=str(self.instrument_file))
-                if self.request.correction_table is not None:
-                    correction_table = Table.read(self.request.correction_table)
-                else:
-                    correction_table = _fetch_correction_table()
-                
-                obstime_obj = None
-                if self.request.observation_time:
-                    obs_t_str = str(self.request.observation_time).replace("+00:00", "")
-                    if obs_t_str.endswith("Z"):
-                        obs_t_str = obs_t_str[:-1]
-                    obstime_obj = Time(obs_t_str)
-
                 response = c.wavelength_response(
                     obstime=obstime_obj,
                     include_eve_correction=self.request.include_eve_correction,
@@ -160,10 +155,10 @@ class AIAResponseGenerator:
 
                 native_wavelength = c.wavelength.to_value(u.angstrom)
                 values = np.asarray(response.value, dtype=np.float64)
-                
+
                 iresponse = np.interp(emiss_wave, native_wavelength, values, left=0.0, right=0.0)
-                iresponse = np.clip(iresponse, 0, None)
-                
+                iresponse = np.clip(iresponse, 0.0, None)
+
                 channel_resp = np.sum(iresponse[np.newaxis, :] * emiss_spectrum, axis=1)
                 return idx, channel_resp * self.request.pixel_solid_angle_sr * wavestep
 
@@ -172,18 +167,6 @@ class AIAResponseGenerator:
             except Exception:
                 _reset_astropy_cache()
                 return _run()
-
-
-
-
-            native_wavelength = c.wavelength.to_value(u.angstrom)
-            values = np.asarray(response.value, dtype=np.float64)
-            
-            iresponse = np.interp(emiss_wave, native_wavelength, values, left=0.0, right=0.0)
-            iresponse = np.clip(iresponse, 0, None)
-            
-            channel_resp = np.sum(iresponse[np.newaxis, :] * emiss_spectrum, axis=1)
-            return idx, channel_resp * self.request.pixel_solid_angle_sr * wavestep
 
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -195,21 +178,31 @@ class AIAResponseGenerator:
 
         user_temperature = self.request.temperatures()
         user_logt = np.log10(user_temperature)
-        output = np.empty((len(self.request.channels), user_logt.size), dtype=np.float64)
-        
-        for index in range(len(self.request.channels)):
-            output[index, :] = np.interp(user_logt, emiss_logt, native_output[:, index], left=0.0, right=0.0)
 
-            
+        # GENX LOGTE grids are stored as float32 (up to 3.8e-7 dex quantization from exact
+        # decimal grids such as 4.00..9.00); avoid spurious re-interpolation when grids match.
+        if user_logt.shape == emiss_logt.shape and np.allclose(user_logt, emiss_logt, atol=1e-6, rtol=0.0):
+            output = native_output.T.copy()
+        else:
+            output = np.empty((len(self.request.channels), user_logt.size), dtype=np.float64)
+            for index in range(len(self.request.channels)):
+                output[index, :] = np.interp(user_logt, emiss_logt, native_output[:, index], left=0.0, right=0.0)
+
         provenance: dict[str, Any] = self.request.provenance()
         provenance.update({
             "engine": "aiapy + scipy + NumPy",
             "package_versions": self._versions(),
-            "integration": "Exact IDL match: interpolation onto CHIANTI wave grid and direct summation",
+            "calibration_version": self.request.effective_calibration_version(),
+            "emissivity_file_name": self.emissivity_file.name,
+            "instrument_file_name": self.instrument_file.name,
+            "response_table_file": self.response_table_filename,
+            "photon_energy_constant": "CODATA_hc",
+            "precision": "float64",
+            "integration": "Wavelength interpolation onto CHIANTI grid and rectangular summation",
             "spectrum": "Pre-computed CHIANTI emissivity from IDL GENX file",
             "observation_time": self.request.observation_time,
         })
-        
+
         result = AIAResponse(
             channels=tuple(f"A{channel}" for channel in self.request.channels),
             logt=user_logt,

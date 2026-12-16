@@ -55,4 +55,5 @@ ENGINEERING_LOG.md
 # Output data formats & logs
 *.npz
 *.dat
+*.batch
 *.log

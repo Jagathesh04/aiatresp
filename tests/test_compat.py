@@ -83,11 +83,52 @@ def test_version_prefix_mapping():
     assert emiss3 == "aia_V3_fullemiss.genx"
     assert inst3 == "aia_V3_all_fullinst.genx"
 
+    emiss1, inst1 = resolve_genx_filenames(1)
+    assert emiss1 == "aia_preflight_fullemiss.genx"
+    assert inst1 == "aia_preflight_all_fullinst.genx"
+
+    assert resolve_genx_filenames("v6a") == ("aia_V6_fullemiss.genx", "aia_V6_all_fullinst.genx")
+    assert resolve_genx_filenames("10b") == ("aia_V9_fullemiss.genx", "aia_V9_all_fullinst.genx")
+
     with pytest.raises(ValueError, match="Unsupported calibration_version"):
         resolve_genx_filenames(99)
 
     with pytest.raises(ValueError, match="Invalid calibration_version"):
         resolve_genx_filenames("invalid_version")
+
+
+def test_response_table_resolution_all_subversions():
+    from aiatresp.catalog import resolve_response_table_filename
+
+    expected_explicit = {
+        "preflight": "aia_preflight_20100501_000000_response_table.txt",
+        1: "aia_preflight_20100501_000000_response_table.txt",
+        2: "aia_V2_20111129_000000_response_table.txt",
+        3: "aia_V3_20120926_201221_response_table.txt",
+        4: "aia_V4_20130109_204835_response_table.txt",
+        "v6a": "aia_V6_20140509_025812_response_table.txt",
+        "v6b": "aia_V6_20141027_230030_response_table.txt",
+        6: "aia_V6_20141027_230030_response_table.txt",
+        7: "aia_V7_20171129_195626_response_table.txt",
+        "v8a": "aia_V8_20171130_051127_response_table.txt",
+        "v8b": "aia_V8_20171210_050627_response_table.txt",
+        8: "aia_V8_20171210_050627_response_table.txt",
+        9: "aia_V9_20200706_215452_response_table.txt",
+        "v10a": "aia_V10_20201028_180000_response_table.txt",
+        "v10b": "aia_V10_20201028_190000_response_table.txt",
+        "v10c": "aia_V10_20201119_190000_response_table.txt",
+        10: "aia_V10_20201119_190000_response_table.txt",
+    }
+    for ver, expected_file in expected_explicit.items():
+        assert resolve_response_table_filename(ver) == expected_file
+
+    # Dynamic epoch sub-version selection from observation_time
+    assert resolve_response_table_filename(None, observation_time="2014-05-09T02:58:12") == "aia_V6_20140509_025812_response_table.txt"
+    assert resolve_response_table_filename(None, observation_time="2014-10-27T23:00:30") == "aia_V6_20141027_230030_response_table.txt"
+    assert resolve_response_table_filename(None, observation_time="2017-11-30T05:11:27") == "aia_V8_20171130_051127_response_table.txt"
+    assert resolve_response_table_filename(None, observation_time="2020-10-28T18:00:00") == "aia_V10_20201028_180000_response_table.txt"
+    assert resolve_response_table_filename(None, observation_time="2020-10-28T19:00:00") == "aia_V10_20201028_190000_response_table.txt"
+    assert resolve_response_table_filename(None, observation_time="2020-11-19T19:00:00") == "aia_V10_20201119_190000_response_table.txt"
 
 
 def test_infer_calibration_version_from_date():
@@ -102,8 +143,7 @@ def test_infer_calibration_version_from_date():
     assert infer_calibration_version_from_date("2014-05-10T00:00:00") == 6
     assert infer_calibration_version_from_date("2017-12-01T00:00:00") == 8
     assert infer_calibration_version_from_date("2020-07-07T00:00:00") == 9
-    assert infer_calibration_version_from_date("2020-12-01T00:00:00") == 10
-
+    assert infer_calibration_version_from_date("2020-11-01T00:00:00") == 10
 
     # Auto inference when calibration_version is None
     req_date = ResponseRequest(observation_time="2012-10-01T00:00:00")

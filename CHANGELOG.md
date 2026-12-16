@@ -5,6 +5,20 @@ All notable changes to `aiatresp` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-16
+
+### Fixed
+- **`aiapy >= 0.11` Compatibility (`generator.py`, `prove_numerical_equivalence.py`):** Support `aiapy.calibrate.utils` with fallback to `aiapy.calibrate.util` for `get_correction_table`.
+- **Version-Matched Response Tables (`catalog.py`, `models.py`, `generator.py`):** Added `resolve_response_table_filename`, `ResponseRequest.response_version`, and explicit loading via `aiapy.calibrate.utils.get_correction_table` (with `util` fallback) so every calibration release and sub-version (`preflight`, `v2`–`v4`, `v6a`/`v6b`, `v7`, `v8a`/`v8b`, `v9`, `v10a`/`v10b`/`v10c`) evaluates with its matching degradation table instead of defaulting to `V10c`.
+- **Pre-flight GENX Mapping:** Fixed `resolve_genx_filenames(1)` to map to `aia_preflight_*` rather than `aia_V2_*`.
+- **Native Grid Preservation:** Bypassed redundant temperature interpolation when requested `logt` matches `TOTAL.LOGTE` within `1e-6` dex, preventing `float32` grid casting rounding near steep channel slopes.
+- **Mirror URL Rewriting:** Corrected SolarSoft mirror translation between `/ssw/` and `/solarsoft/` paths and prioritized active SOHO mirrors in catalog discovery.
+
+### Added
+- **Mathematical Equivalence & Error Verification:** Added `examples/prove_numerical_equivalence.py` and `docs/MATHEMATICAL_VERIFICATION.md` documenting exact error-budget decomposition (`+3.39e-5` CODATA `hc` scale offset vs. `12398.0`, sub-ppm `float32`/`float64` terms) and `~1e-14` machine-epsilon parity across epochs.
+- **Multi-Version Comparison Suite:** Added shared benchmark utilities (`examples/_benchmark_common.py`), 13-version standard (`COMPARISON.md`) and forced `float64` (`COMPARISON_F64.md`) comparison reports, and embedded verification figures (`docs/version_plots/`).
+- **Regression Tests:** Expanded `tests/test_compat.py` and `tests/test_response_calculation.py` to cover all 13 calibration sub-versions, `preflight` resolution, local correction tables, and native grid preservation.
+
 ## [0.1.1] - 2026-07-24
 
 ### Added
@@ -17,7 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Modern Conda-Forge Recipe**: Updated Conda-Forge recipe to Rattler `v1` schema (`schema_version: 1`).
 
 ## [0.1.0] - 2026-07-22
-
 
 ### Added
 - **Pure Python Core:** Complete native replacement for SolarSoft's `aia_get_response` routine without IDL runtime dependencies.

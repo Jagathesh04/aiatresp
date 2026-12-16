@@ -200,4 +200,3 @@ def test_downloader_mirror_fallback(tmp_path: Path):
             import pytest
             pytest.skip(f"Skipping network test due to runner network outage: {err}")
         raise
-
