@@ -87,9 +87,17 @@ aia-response --clear-cache
 
 ## Scientific Validation
 
-Full side-by-side comparison plots, error matrices, and numerical validation against SolarSoft IDL `aia_get_response` across all 13 official calibration releases (preflight, V2 to V10c) are available in [COMPARISON.md](COMPARISON.md).
+Side-by-side comparison plots and numerical validation against SolarSoft IDL across 13 response-table calibration configurations (`preflight` through `v10c`) are documented in [COMPARISON.md](COMPARISON.md) (standard IDL `float32` vs. `aiatresp` `float64`), [COMPARISON_F64.md](COMPARISON_F64.md) (forced IDL `float64` vs. `aiatresp` `float64`), and [docs/VERSIONS.md](docs/VERSIONS.md).
 
+The full mathematical derivation, four-term error-budget decomposition ($+3.39 \times 10^{-5}$ CODATA $hc$ scale difference vs. SSW `12398.0` plus sub-ppm `float32`/`float64` terms), and $1.0 \times 10^{-14}$ aligned machine-epsilon proof are detailed in [docs/MATHEMATICAL_VERIFICATION.md](docs/MATHEMATICAL_VERIFICATION.md).
 
+![AIA Temperature Response Comparison (V10c, float64)](docs/version_plots/f64/compare_v10c_f64.png)
+
+![Precision Convergence Cascade](docs/version_plots/error_cascade.png)
+
+![Sub-ppm Spectral Residual Beyond CODATA hc](docs/version_plots/error_subppm_spectrum.png)
+
+![Tier 4 Aligned float64 Residuals](docs/version_plots/error_machine_epsilon.png)
 
 ## Verification & Testing
 
@@ -98,9 +106,10 @@ Run the automated test suite with `pytest`:
 pytest -v
 ```
 
-Run the scientific verification script against SolarSoft reference standards:
+Run the scientific verification and numerical equivalence scripts against SolarSoft reference standards:
 ```bash
 python examples/compare_with_ssw.py
+python examples/prove_numerical_equivalence.py
 ```
 
 ## Authors & Contributors
@@ -112,5 +121,3 @@ Made by [Jagatheshwaran R](https://github.com/Jagathesh04) and [Aparna G R](http
 ## License
 
 Distributed under the terms of the [MIT License](LICENSE).
-
-
